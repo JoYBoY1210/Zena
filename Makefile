@@ -1,16 +1,16 @@
 .PHONY: build test run clean
 
 BINARY=zena
-CMD=./cmd/$(BINARY)
+CLI=./cli/src
 
 build:
-	go build -o $(BINARY) $(CMD)
+	go build -o $(BINARY) $(CLI)
 
 test:
 	go test ./...
 
 run:
-	go run $(CMD)
+	go run $(CLI)
 
 clean:
 	rm -rf $(BINARY)	
