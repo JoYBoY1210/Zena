@@ -28,7 +28,7 @@ type Pager struct {
 
 // the open function opens the database file and returns a pager object
 // if the file does not exist it creates a new file
-func Open(fileName string) (*Pager, error) {
+func Open(fileName string, maxPages int) (*Pager, error) {
 	file, err := os.OpenFile(fileName, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("cannot open file %s: %w", fileName, err) //if error occurs then returning nil and the error
@@ -43,7 +43,7 @@ func Open(fileName string) (*Pager, error) {
 	pager := &Pager{
 		file:     file,
 		fileSize: stat.Size(),
-		maxPages: 16384, //setting the max pages to 16k pages (64MB)
+		maxPages: maxPages, //setting the max pages
 		pageMem:  make(map[int]*list.Element),
 		lruList:  list.New(),
 	}
@@ -94,16 +94,32 @@ func (p *Pager) WritePage(pageId int, data []byte) error {
 		return fmt.Errorf("data size exceeds page size")
 	}
 
-	//init a new page and marking it as a dirty page as this page hs some changes in it
+	//checking if the page is already present in memory
+	if element, ok := p.pageMem[pageId]; ok {
+		p.lruList.MoveToFront(element) //moving the page to the front of the lru list as it is the most recently used page now
+		page := element.Value.(*Page)
+		copy(page.Data[:], data)
+		page.IsDirty = true
+		return nil
+	}
+
+	//checking if the memory is full or not
+	if p.lruList.Len() >= p.maxPages {
+		if err := p.evictPage(); err != nil {
+			return fmt.Errorf("cannot evict page: %w", err)
+		}
+	}
+
 	page := &Page{
+		id:      pageId,
 		IsDirty: true,
 	}
 
-	//copying ther data to the page
 	copy(page.Data[:], data)
+	element := p.lruList.PushFront(page)
 
 	//updating the page in the memory map using the pageId
-	p.pageMem[pageId] = page
+	p.pageMem[pageId] = element
 	return nil
 }
 
@@ -114,25 +130,18 @@ func (p *Pager) Flush() error {
 	flushNeeded := false
 
 	//looping through all the pages in memory
-	for pageId, page := range p.pageMem {
-		//if the page is not dirty meaning there is no change in it so there is no
-		//need to flush it to disk
+	for _, element := range p.pageMem {
+		page := element.Value.(*Page)
 		if !page.IsDirty {
 			continue
 		}
-		flushNeeded = true
-		//calculating the offset where this page needs to be written on the disk
-		offset := int64(pageId * PageSize)
-
-		//wrting the page data at the offset in the file
+		offset := int64(page.id * PageSize)
 		_, err := p.file.WriteAt(page.Data[:], offset)
 		if err != nil {
-			return fmt.Errorf("cannot write page %d to disk,error:%w", pageId, err)
+			return fmt.Errorf("cannot write page %d to disk: %w", page.id, err)
 		}
-
-		//changing the page status to not dirty as it has been flushed to disk
-		page.IsDirty = false
-
+		page.IsDirty = false //marking the page as clean after flushing it to the disk
+		flushNeeded = true
 	}
 
 	//syncing the file to ensure that the os immediately writes the data to the disk to avoid data loss
