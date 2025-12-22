@@ -5,3 +5,8 @@ DONE ---------------------------- 2.  actually arrange the data in a page. curre
 3. implement B+ trees. connect the pages using trees
 
 DONE----------------------------- 4. finding free space in a page is right now very iefficient. need to find some other method for it.
+
+5. Node Splitting Logic(need to think)
+
+
+6. Overflow Pages(need to think about this)
