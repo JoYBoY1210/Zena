@@ -16,7 +16,7 @@ type Page struct {
 	IsDirty bool
 }
 
-// pager is responsible for managing the actual .db file on disk and also the pages which are present in the memory(RAM)
+// pager is responsible for managing the actual .zn file on disk and also the pages which are present in the memory(RAM)
 type Pager struct {
 	file     *os.File              //this is the pointer to  the actual file in the memory
 	fileSize int64                 //this is the size of the file

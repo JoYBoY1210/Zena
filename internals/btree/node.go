@@ -1,6 +1,9 @@
 package btree
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"fmt"
+)
 
 //basically node is a container for the page
 //its just to make it easier to link this with the b+ trees
@@ -29,9 +32,21 @@ const (
 	SIZE_NUMBER_CELLS   = 2
 )
 
-// so the total header size will be 1+1+4+2=8 bytes
+// offset and size of heap top pointer
 const (
-	HEADER_SIZE = 8
+	OFFSET_HEAP_TOP = 8
+	SIZE_HEAP_TOP   = 2
+)
+
+// so the total header size will be 1+1+4+2+2=10 bytes
+const (
+	HEADER_SIZE = 10
+)
+
+// sizes of key and value length fields
+const (
+	KEY_SIZE_LEN = 2
+	VAL_SIZE_LEN = 2
 )
 
 // this is the node struct just a wrapper aroung the page
@@ -72,4 +87,81 @@ func (n *Node) SetParent(parentId int) {
 
 func (n *Node) GetParent() int {
 	return int(binary.LittleEndian.Uint32(n.data[OFFSET_PARENT:]))
+}
+
+func (n *Node) GetCellOffset(cellIdx uint16) uint16 {
+	//Header is 8bytes
+	//each cell pointer is 2 bytes
+	ptrOffset := HEADER_SIZE + (cellIdx * 2)
+
+	//the cell offset is stored at the ptrOffset location
+	cellOffset := binary.LittleEndian.Uint16(n.data[ptrOffset:])
+	return cellOffset
+}
+
+// sets the cell offset at the ptrOffset location
+func (n *Node) setCellOffset(cellIdx, offset uint16) {
+	ptrOffset := HEADER_SIZE + (cellIdx * 2)
+	binary.LittleEndian.PutUint16(n.data[ptrOffset:], offset)
+}
+
+func (n *Node) AddLeafCell(key, value []byte) error {
+	//checking if we have the space to add the new cell
+	//so we need space for the ptr(2bytes)+key size(2bytes)+key+value size(2bytes)+value
+	neededSpace := 2 + KEY_SIZE_LEN + len(key) + VAL_SIZE_LEN + len(value)
+	numCells := n.GetNumberCells()
+
+	//calculating where the ptr area ends
+	ptrAreaEnd := HEADER_SIZE + (numCells * 2)
+
+	heapTop := n.GetHeapTop()
+	if heapTop < ptrAreaEnd {
+		return fmt.Errorf("file is corrupted as data is overlapping")
+	}
+
+	//so net freespace will be difference between the start of the Cells and end of ptr area
+	freeSpace := int(heapTop) - int(ptrAreaEnd)
+
+	//if spcae is not enough then for now we just return an error(baad mai dekhunga lol)
+	if freeSpace < neededSpace {
+		return fmt.Errorf("not enough space to add cell")
+	}
+
+	totalCellSize := KEY_SIZE_LEN + len(key) + VAL_SIZE_LEN + len(value)
+	newCellOffset := heapTop - uint16(totalCellSize)
+
+	cursor := newCellOffset
+
+	//writing key size
+	binary.LittleEndian.PutUint16(n.data[cursor:], uint16(len(key)))
+	cursor += KEY_SIZE_LEN
+
+	//writing key
+	copy(n.data[cursor:], key)
+	cursor += uint16(len(key))
+
+	//writing value size
+	binary.LittleEndian.PutUint16(n.data[cursor:], uint16(len(value)))
+	cursor += VAL_SIZE_LEN
+
+	//writing value
+	copy(n.data[cursor:], value)
+
+	//setting the cell offset in the ptr area
+	n.setCellOffset(numCells, newCellOffset)
+	n.SetNumberCells(numCells + 1)
+	n.SetHeapTop(newCellOffset)
+	return nil
+}
+
+func (n *Node) GetHeapTop() uint16 {
+	offset := binary.LittleEndian.Uint16(n.data[OFFSET_HEAP_TOP:])
+	if offset == 0 {
+		return uint16(len(n.data))
+	}
+	return offset
+}
+
+func (n *Node) SetHeapTop(top uint16) {
+	binary.LittleEndian.PutUint16(n.data[OFFSET_HEAP_TOP:], top)
 }
