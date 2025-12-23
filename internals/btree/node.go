@@ -1,6 +1,7 @@
 package btree
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 )
@@ -106,51 +107,66 @@ func (n *Node) setCellOffset(cellIdx, offset uint16) {
 }
 
 func (n *Node) AddLeafCell(key, value []byte) error {
-	//checking if we have the space to add the new cell
-	//so we need space for the ptr(2bytes)+key size(2bytes)+key+value size(2bytes)+value
-	neededSpace := 2 + KEY_SIZE_LEN + len(key) + VAL_SIZE_LEN + len(value)
+	//first we will find the proper position to insert the key and also check if the key already exists
+	//no duplicate keys allowed right now
+	index, found := n.FindKey(key)
+	if found {
+		return fmt.Errorf("duplicate key insertion attempted")
+	}
+	neededSpace := KEY_SIZE_LEN + len(key) + VAL_SIZE_LEN + len(value)
 	numCells := n.GetNumberCells()
-
-	//calculating where the ptr area ends
 	ptrAreaEnd := HEADER_SIZE + (numCells * 2)
-
 	heapTop := n.GetHeapTop()
-	if heapTop < ptrAreaEnd {
-		return fmt.Errorf("file is corrupted as data is overlapping")
+
+	if heapTop < uint16(ptrAreaEnd) {
+		return fmt.Errorf("data is corrupted heap top is less than pointer area end")
 	}
 
-	//so net freespace will be difference between the start of the Cells and end of ptr area
-	freeSpace := int(heapTop) - int(ptrAreaEnd)
-
-	//if spcae is not enough then for now we just return an error(baad mai dekhunga lol)
-	if freeSpace < neededSpace {
-		return fmt.Errorf("not enough space to add cell")
+	freeSpace := heapTop - uint16(ptrAreaEnd)
+	if freeSpace < uint16(neededSpace) {
+		return fmt.Errorf("not enough space in the node to add the new cell")
 	}
 
 	totalCellSize := KEY_SIZE_LEN + len(key) + VAL_SIZE_LEN + len(value)
-	newCellOffset := heapTop - uint16(totalCellSize)
+	newHeapTop := heapTop - uint16(totalCellSize)
 
-	cursor := newCellOffset
+	cursor := newHeapTop
 
-	//writing key size
+	//writing the key size
 	binary.LittleEndian.PutUint16(n.data[cursor:], uint16(len(key)))
 	cursor += KEY_SIZE_LEN
 
-	//writing key
+	//writing the key
 	copy(n.data[cursor:], key)
 	cursor += uint16(len(key))
 
-	//writing value size
+	//writing the value size
 	binary.LittleEndian.PutUint16(n.data[cursor:], uint16(len(value)))
 	cursor += VAL_SIZE_LEN
 
-	//writing value
+	//writing the value
 	copy(n.data[cursor:], value)
 
-	//setting the cell offset in the ptr area
-	n.setCellOffset(numCells, newCellOffset)
+	//updating the heap top
+	n.SetHeapTop(newHeapTop)
+
+	//shifting the cell pointers to make space for the new cell pointer
+	if index < numCells {
+		start := HEADER_SIZE + (index * 2)
+		end := HEADER_SIZE + (numCells * 2)
+
+		data := n.data[start:end]
+
+		shiftStart := HEADER_SIZE + ((index + 1) * 2)
+		copy(n.data[shiftStart:], data)
+	}
+
+	//setting the new cell pointer
+	n.setCellOffset(index, newHeapTop)
+
+	//updating the number of cells
 	n.SetNumberCells(numCells + 1)
-	n.SetHeapTop(newCellOffset)
+
 	return nil
 }
 
@@ -164,4 +180,59 @@ func (n *Node) GetHeapTop() uint16 {
 
 func (n *Node) SetHeapTop(top uint16) {
 	binary.LittleEndian.PutUint16(n.data[OFFSET_HEAP_TOP:], top)
+}
+
+// this function implements the binary search to find the key in the leaf node
+func (n *Node) FindKey(key []byte) (uint16, bool) {
+	numCells := n.GetNumberCells()
+	low := uint16(0)
+	high := numCells
+
+	for low < high {
+		mid := (low + high) / 2
+		cellOffsset := n.GetCellOffset(mid)
+
+		//reading the key size from the cell
+		keySize := binary.LittleEndian.Uint16(n.data[cellOffsset:])
+
+		//reading the key
+		midKey := n.data[cellOffsset+KEY_SIZE_LEN : cellOffsset+KEY_SIZE_LEN+keySize]
+
+		//comparing the keys
+		cmp := bytes.Compare(midKey, key)
+		if cmp == 0 {
+			return mid, true
+		} else if cmp < 0 {
+			low = mid + 1
+		} else {
+			high = mid
+		}
+	}
+	return low, false //if exact key is not found then return low and false where low is the correct position for the insertion of that key
+}
+
+//the 2 functions below are to get the key and value at a particular index
+//these are just helper functions
+
+func (n *Node) GetKey(idx uint16) []byte {
+	if idx >= n.GetNumberCells() {
+		return nil
+	}
+	cellOffset := n.GetCellOffset(idx)
+	keySize := binary.LittleEndian.Uint16(n.data[cellOffset:])
+	key := n.data[cellOffset+KEY_SIZE_LEN : cellOffset+KEY_SIZE_LEN+keySize]
+	return key
+}
+
+func (n *Node) GetValue(idx uint16) []byte {
+	if idx >= n.GetNumberCells() {
+		return nil
+	}
+	offset := n.GetCellOffset(idx)
+	keySize := binary.LittleEndian.Uint16(n.data[offset:])
+	valueSizeOffset := offset + KEY_SIZE_LEN + keySize
+	valueSize := binary.LittleEndian.Uint16(n.data[valueSizeOffset:])
+	valueOffset := valueSizeOffset + VAL_SIZE_LEN
+	value := n.data[valueOffset : valueOffset+valueSize]
+	return value
 }
