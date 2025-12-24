@@ -236,3 +236,61 @@ func (n *Node) GetValue(idx uint16) []byte {
 	value := n.data[valueOffset : valueOffset+valueSize]
 	return value
 }
+
+func copyCells(src, dest *Node, startIdx, endIdx uint16) error {
+	for i := startIdx; i < endIdx; i++ {
+		key := src.GetKey(i)
+		value := src.GetValue(i)
+
+		if err := dest.AddLeafCell(key, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (n *Node) SplitLeafNode(newKey, newValue []byte) (*Node, []byte, error) {
+	leftRaw := make([]byte, 4096)
+	leftNode := NewNode(leftRaw)
+	leftNode.SetType(NODE_LEAF)
+	leftNode.SetHeapTop(4096)
+
+	rightRaw := make([]byte, 4096)
+	rightNode := NewNode(rightRaw)
+	rightNode.SetType(NODE_LEAF)
+	rightNode.SetHeapTop(4096)
+
+	numCells := n.GetNumberCells()
+	splitIdx := numCells / 2
+
+	if err := copyCells(n, leftNode, 0, splitIdx); err != nil {
+		return nil, nil, err
+	}
+	if err := copyCells(n, rightNode, splitIdx, numCells); err != nil {
+		return nil, nil, err
+	}
+
+	var splitKey []byte
+	if rightNode.GetNumberCells() > 0 {
+		splitKey = rightNode.GetKey(0)
+	} else {
+		splitKey = newKey
+	}
+
+	if bytes.Compare(newKey, splitKey) < 0 {
+		if err := leftNode.AddLeafCell(newKey, newValue); err != nil {
+			return nil, nil, fmt.Errorf("split failed on insertion into left node:%v", err)
+		}
+
+	} else {
+		if err := rightNode.AddLeafCell(newKey, newValue); err != nil {
+			return nil, nil, fmt.Errorf("split failed on insertion into right node:%v", err)
+		}
+		splitKey = rightNode.GetKey(0)
+	}
+
+	copy(n.data, leftNode.data)
+	
+	return rightNode, splitKey, nil 
+
+}

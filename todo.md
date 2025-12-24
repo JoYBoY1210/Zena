@@ -6,7 +6,13 @@ DONE ---------------------------- 2.  actually arrange the data in a page. curre
 
 DONE----------------------------- 4. finding free space in a page is right now very iefficient. need to find some other method for it.
 
-5. Node Splitting Logic(need to think)
+DONE------------------------------ 5. Node Splitting Logic(need to think)
+
+6. INternal nodes structure(how to structure the keys in the internal nodes )
+
+7. tree traversal logic(how to properly read from the internal nodes and reach the correct leaf node as fast as possible)
 
 
-6. Overflow Pages(need to think about this)
+8. Overflow Pages(need to think about this)
+
+9. WAL
